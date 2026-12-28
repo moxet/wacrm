@@ -6,14 +6,13 @@ import { toast } from "sonner";
 import { AlertCircle, ChevronRight, Loader2, Search } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
-import type { MessageTemplate } from "@/types";
 import {
   findContactConversationId,
   searchNewConversationContacts,
   type NewConversationContact,
 } from "@/lib/inbox/new-conversation";
 import { CONTACT_PICKER_LIMIT } from "@/lib/contacts/contact-picker";
-import { sendContactTemplate } from "@/lib/inbox/contact-template-send";
+import { ContactMessageDialog } from "@/components/inbox/contact-message-dialog";
 import { contactHandle } from "@/lib/whatsapp/wa-identity";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,10 +25,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  TemplatePicker,
-  type TemplateSendValues,
-} from "@/components/inbox/template-picker";
 
 type ContactsStatus = "loading" | "error" | "ready";
 
@@ -52,10 +47,9 @@ export function NewConversationDialog({
   const [status, setStatus] = useState<ContactsStatus>("loading");
   const [reloadToken, setReloadToken] = useState(0);
   const [openingContactId, setOpeningContactId] = useState<string | null>(null);
-  const [templateContact, setTemplateContact] =
+  const [recipient, setRecipient] =
     useState<NewConversationContact | null>(null);
   const searchSeq = useRef(0);
-  const contactAwaitingTemplate = useRef<NewConversationContact | null>(null);
 
   useEffect(() => {
     if (!open || !accountId) return;
@@ -109,36 +103,8 @@ export function NewConversationDialog({
       onConversationReady(existingId);
       return;
     }
-    contactAwaitingTemplate.current = contact;
+    setRecipient(contact);
     handleOpenChange(false);
-  }
-
-  function handleOpenChangeComplete(isOpen: boolean) {
-    if (isOpen) return;
-    const contact = contactAwaitingTemplate.current;
-    contactAwaitingTemplate.current = null;
-    if (contact) setTemplateContact(contact);
-  }
-
-  async function sendTemplate(
-    template: MessageTemplate,
-    values: TemplateSendValues,
-  ) {
-    const contact = templateContact;
-    if (!contact) return;
-    const toastId = toast.loading(t("sending"));
-    try {
-      const result = await sendContactTemplate(contact.id, template, values);
-      if (!result.ok) {
-        toast.error(t("sendFailed", { reason: result.reason }), { id: toastId });
-        return;
-      }
-      toast.success(t("sent", { name: template.name }), { id: toastId });
-      if (result.conversationId) onConversationReady(result.conversationId);
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : t("networkError");
-      toast.error(t("sendFailed", { reason }), { id: toastId });
-    }
   }
 
   return (
@@ -146,7 +112,6 @@ export function NewConversationDialog({
       <Dialog
         open={open}
         onOpenChange={handleOpenChange}
-        onOpenChangeComplete={handleOpenChangeComplete}
       >
         <DialogContent className="border-border bg-popover sm:max-w-md">
           <DialogHeader>
@@ -154,7 +119,7 @@ export function NewConversationDialog({
               {t("title")}
             </DialogTitle>
             <DialogDescription className="text-muted-foreground">
-              {t("description")}
+              Choose a contact to open a chat or send a first message.
             </DialogDescription>
           </DialogHeader>
 
@@ -240,13 +205,7 @@ export function NewConversationDialog({
         </DialogContent>
       </Dialog>
 
-      <TemplatePicker
-        open={templateContact !== null}
-        onOpenChange={(next) => {
-          if (!next) setTemplateContact(null);
-        }}
-        onSelect={sendTemplate}
-      />
+      {recipient && <ContactMessageDialog contactId={recipient.id} onClose={() => setRecipient(null)} onSent={onConversationReady} />}
     </>
   );
 }

@@ -41,6 +41,7 @@ import {
   isRecipientNotAllowedError,
 } from '@/lib/whatsapp/phone-utils';
 import { resolveContactSendTarget } from '@/lib/whatsapp/wa-identity';
+import { sendEvolutionMedia, sendEvolutionText } from '@/lib/whatsapp/evolution-api';
 import { applyPendingMessageStatuses } from '@/lib/whatsapp/message-status-sync';
 import type { MessageTemplate } from '@/types';
 import {
@@ -53,8 +54,6 @@ import {
 export const MEDIA_KINDS = ['image', 'video', 'document', 'audio'] as const;
 export const VALID_MESSAGE_TYPES = [
   'text',
-  'template',
-  'interactive',
   ...MEDIA_KINDS,
 ] as const;
 
@@ -146,12 +145,8 @@ export function validateSendMessageParams(params: {
     );
   }
 
-  if (messageType === 'template' && !templateName) {
-    throw new SendMessageError(
-      'bad_request',
-      'template_name is required for template messages',
-      400
-    );
+  if (messageType === 'template' || messageType === 'interactive') {
+    throw new SendMessageError('unsupported_message_type', `${messageType} messages are not available with Evolution API`, 400);
   }
 
   // Interactive: validate the full structured payload against Meta's
@@ -274,6 +269,7 @@ export async function sendMessageToConversation(
   }
 
   const accessToken = decrypt(config.access_token);
+  const evolutionInstance = config.evolution_instance_name as string | null;
 
   // Self-heal legacy CBC ciphertexts. Fire-and-forget; idempotent.
   if (isLegacyFormat(config.access_token)) {
@@ -344,6 +340,19 @@ export async function sendMessageToConversation(
   }
 
   const attempt = async (phone: string): Promise<string> => {
+    if (evolutionInstance) {
+      if (messageType === 'text') {
+        const result = await sendEvolutionText(evolutionInstance, phone, contentText!);
+        return result.key?.id || crypto.randomUUID();
+      }
+      const result = await sendEvolutionMedia(evolutionInstance, phone, {
+        mediatype: messageType,
+        media: mediaUrl!,
+        caption: contentText || undefined,
+        fileName: filename || undefined,
+      });
+      return result.key?.id || crypto.randomUUID();
+    }
     if (messageType === 'template') {
       const result = await sendTemplateMessage({
         phoneNumberId: config.phone_number_id,

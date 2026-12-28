@@ -1,5 +1,8 @@
 import { NextResponse, after } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { getCurrentAccount, toErrorResponse } from '@/lib/auth/account'
+import { evolutionInstanceName } from '@/lib/whatsapp/evolution-api'
+import { incomingText, validWebhook, type RecordData } from '@/lib/whatsapp/evolution-webhook'
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption'
 import { markRegisteredFromInbound } from '@/lib/whatsapp/registration-from-inbound'
 import { getMediaUrl, downloadMedia } from '@/lib/whatsapp/meta-api'
@@ -245,7 +248,6 @@ export async function GET(request: Request) {
   }
 }
 
-// POST - Receive messages
 export async function POST(request: Request) {
   // Read raw body first so we can HMAC-verify the exact bytes Meta
   // signed. request.json() would re-encode and break the signature.
@@ -253,6 +255,43 @@ export async function POST(request: Request) {
   if (rawBody === null) {
     console.warn('[webhook] rejected oversized payload')
     return NextResponse.json({ error: 'Payload too large' }, { status: 413 })
+  }
+  const token = request.headers.get('x-evolution-token')
+  if (token) {
+    let payload
+    try { payload = JSON.parse(rawBody) } catch { return new Response(null, { status: 400 }) }
+    const name = payload?.instance
+    if (typeof name !== 'string' || !validWebhook(name, token)) return new Response(null, { status: 401 })
+    const db = supabaseAdmin()
+    const { data: config, error } = await db.from('whatsapp_config')
+      .select('account_id,user_id,status').eq('evolution_instance_name', name).maybeSingle()
+    if (error) return new Response(null, { status: 503 })
+    if (!config || evolutionInstanceName(config.account_id) !== name) return new Response(null, { status: 403 })
+    const event = String(payload.event).toLowerCase().replaceAll('_', '.')
+    const records: RecordData[] = Array.isArray(payload.data) ? payload.data : [payload.data]
+    for (const record of records) {
+      if (!record) continue
+      if (event === 'messages.upsert') {
+        const msg = incomingText(record)
+        if (msg) await processMessage(msg, { wa_id: msg.from }, config.account_id, config.user_id, '', false)
+      } else if (event === 'connection.update' && ['open','close'].includes(record.state || '')) {
+        const connected = record.state === 'open'
+        const status = connected ? 'connected' : 'disconnected'
+        if (status !== config.status) {
+          const saved = await db.from('whatsapp_config').update({
+            status, connected_at: connected ? new Date().toISOString() : null,
+          }).eq('account_id', config.account_id).eq('evolution_instance_name', name)
+          if (saved.error) return new Response(null, { status: 503 })
+        }
+      } else if (event === 'messages.update') {
+        const id = record.keyId || record.key?.id
+        const status = new Map([['SERVER_ACK','sent'],['DELIVERY_ACK','delivered'],['READ','read'],['PLAYED','read']]).get(record.status || '')
+        if (id && status && (record.fromMe ?? record.key?.fromMe)) {
+          await handleStatusUpdate({ id, status, timestamp: String(Math.floor(Date.now()/1000)), recipient_id: '' }, config.account_id)
+        }
+      }
+    }
+    return new Response(null, { status: 204 })
   }
   const signature = request.headers.get('x-hub-signature-256')
 

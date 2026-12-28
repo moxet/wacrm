@@ -6,12 +6,8 @@ import { addContactTag, deleteContactTag } from '@/lib/contacts/tag-api';
 import { useAuth } from '@/hooks/use-auth';
 import { formatCurrency } from '@/lib/currency';
 import { toast } from 'sonner';
-import type { Contact, Tag, ContactTag, ContactNote, CustomField, ContactCustomValue, Deal, MessageTemplate } from '@/types';
-import {
-  TemplatePicker,
-  type TemplateSendValues,
-} from '@/components/inbox/template-picker';
-import { sendContactTemplate } from '@/lib/inbox/contact-template-send';
+import type { Contact, Tag, ContactTag, ContactNote, CustomField, ContactCustomValue, Deal } from '@/types';
+import { ContactMessageDialog } from "@/components/inbox/contact-message-dialog";
 import {
   Sheet,
   SheetContent,
@@ -39,7 +35,6 @@ import {
   Save,
   X,
   DollarSign,
-  LayoutTemplate,
 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { planCustomValueWrites } from '@/lib/contacts/custom-value-writes';
@@ -72,8 +67,7 @@ export function ContactDetailView({
   // Send template — lets the business initiate (or re-open) a conversation
   // with this contact by sending an approved template. The send route
   // find-or-creates the conversation, so no inbound message is required.
-  const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
-  const [sendingTemplate, setSendingTemplate] = useState(false);
+  const [writing, setWriting] = useState(false);
 
   // Details tab
   const [editName, setEditName] = useState('');
@@ -340,28 +334,6 @@ export function ContactDetailView({
     setSavingCustom(false);
   }
 
-  async function handleSendTemplate(
-    template: MessageTemplate,
-    values: TemplateSendValues,
-  ) {
-    if (!contactId) return;
-    setSendingTemplate(true);
-    try {
-      const result = await sendContactTemplate(contactId, template, values);
-      if (!result.ok) {
-        toast.error(t('toastTemplateFailed', { reason: result.reason }));
-        return;
-      }
-
-      toast.success(t('toastTemplateSent', { name: template.name }));
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : t('networkError');
-      toast.error(t('toastTemplateFailed', { reason }));
-    } finally {
-      setSendingTemplate(false);
-    }
-  }
-
   function getInitials(name?: string | null) {
     if (!name) return '?';
     return name
@@ -435,16 +407,10 @@ export function ContactDetailView({
               <div className="mt-3">
                 <Button
                   size="sm"
-                  onClick={() => setTemplatePickerOpen(true)}
-                  disabled={sendingTemplate}
+                  onClick={() => setWriting(true)}
                   className="bg-primary text-primary-foreground hover:bg-primary/90"
                 >
-                  {sendingTemplate ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <LayoutTemplate className="size-4" />
-                  )}
-                  {t('sendTemplateBtn')}
+                  Send message
                 </Button>
               </div>
             </SheetHeader>
@@ -749,11 +715,7 @@ export function ContactDetailView({
         )}
       </SheetContent>
     </Sheet>
-    <TemplatePicker
-      open={templatePickerOpen}
-      onOpenChange={setTemplatePickerOpen}
-      onSelect={handleSendTemplate}
-    />
+    {writing && contactId && <ContactMessageDialog key={contactId} contactId={contactId} onClose={() => setWriting(false)} />}
     </>
   );
 }
