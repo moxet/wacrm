@@ -5,7 +5,7 @@ import * as nextConfigModule from "../next.config";
 type Header = { key: string; value: string };
 type HeaderRule = { source: string; headers: Header[] };
 
-const nextConfig = nextConfigModule.default;
+const nextConfig = nextConfigModule;
 
 async function cacheControlFor(pathname: string) {
   const rules = (await nextConfig.headers?.()) ?? [];
